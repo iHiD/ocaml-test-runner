@@ -59,7 +59,16 @@ for test_dir in tests/*; do
     fi
 done
 
+# Run the tests of bin/build-program.sh and bin/run-program.sh in the image.
+# They build each program in a copy of its folder in /tmp and run it from there, so /tmp allows that here.
+docker run \
+    --rm \
+    --network none \
+    --read-only \
+    --mount type=bind,src="${PWD}/program-tests",dst=/opt/test-runner/program-tests,readonly \
+    --tmpfs /tmp:exec \
+    --workdir /opt/test-runner \
+    --entrypoint /opt/test-runner/bin/run-program-tests.sh \
+    exercism/ocaml-test-runner || exit_code=1
+
 exit ${exit_code}
-
-
-# Run the Docker image using the settings mimicking the production environment

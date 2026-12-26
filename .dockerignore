@@ -8,3 +8,4 @@ bin/run-tests-in-docker.sh
 .gitattributes
 .dockerignore
 Dockerfile
+program-tests/
