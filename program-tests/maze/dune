@@ -1,0 +1,16 @@
+(executable
+ (name main)
+ (modules :standard \ keep_frames)
+ (flags
+  (:standard -warn-error -a))
+ (preprocess
+  (per_module
+   ((action
+     (run %{exe:keep_frames.bc} %{input-file}))
+    main))))
+
+(executable
+ (name keep_frames)
+ (modules keep_frames)
+ (modes byte)
+ (libraries compiler-libs.common))

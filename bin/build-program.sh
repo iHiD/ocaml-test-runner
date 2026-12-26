@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+
+# Synopsis:
+# Build the program in a folder once, so bin/run-program.sh can run it any number of times.
+
+# Arguments:
+# $1: path to the folder that holds the program: a dune project with main.ml as its entry file
+
+# Output:
+# dune's output, error output and exit code.
+# The built program is left in the folder as _build/default/main.exe.
+
+# Example:
+# ./bin/build-program.sh path/to/program/folder/
+
+if [ -z "$1" ]; then
+    echo "usage: ./bin/build-program.sh path/to/program/folder/" >&2
+    exit 1
+fi
+
+cd "$1" || exit 1
+
+exec dune build --root . --no-print-directory ./main.exe
