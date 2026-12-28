@@ -15,11 +15,18 @@ exit_code=0
 work_dir=$(mktemp -d)
 
 # Copies a program's folder to a place the build can write to, and builds it.
+# The build's events go to the file build-calls.
 # $1: program folder
 build_program() {
     rm -rf "${work_dir}/program"
     cp -r "$1" "${work_dir}/program"
-    bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
+    # A folder that holds only main.ml uses the maze world's files.
+    if [ ! -e "$1/dune" ]; then
+        for file in dune dune-project interop.ml keep_frames.ml maze.ml; do
+            cp "program-tests/maze/${file}" "${work_dir}/program/"
+        done
+    fi
+    INTEROP_CALLS="${work_dir}/build-calls" bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
     build_exit_code=$?
 }
 
@@ -50,6 +57,12 @@ run_program() {
 
     wait "${program}"
     program_exit_code=$?
+    # The caller stops once the program closes the pipe, after its last events.
+    # A program that never opened the pipe leaves it waiting, so it is stopped after 2 seconds.
+    for _ in $(seq 20); do
+        kill -0 "${caller}" 2> /dev/null || break
+        sleep 0.1
+    done
     kill "${caller}" 2> /dev/null
     wait "${caller}" 2> /dev/null
 }
@@ -72,16 +85,16 @@ echo "maze: comparing the calls to expected_calls.txt"
 run_program 'ok\ttrue'
 diff "${work_dir}/received" program-tests/maze/expected_calls.txt || exit_code=1
 check "maze: exit code" "${program_exit_code}" 0
-check "maze: output" "$(cat "${work_dir}/output")" "Finished"
+check "maze: output" "$(cat "${work_dir}/output")" ""
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line,program_started 0,move 8,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line,program_started 0,move 8,"
 check "maze, done: exit code" "${program_exit_code}" 0
 
 echo "does-not-compile: the compiler's error and exit code come back from the build"
@@ -100,6 +113,13 @@ grep -q "Run bin/build-program.sh first" "${work_dir}/output" || {
     echo "does-not-compile: the output doesn't say that the program wasn't built"
     exit_code=1
 }
+
+echo "prints: each print is sent with its line, and a student's own print_endline is left alone"
+build_program program-tests/prints
+check "prints: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+diff "${work_dir}/received" program-tests/prints/expected_calls.txt || exit_code=1
+check "prints: output" "$(cat "${work_dir}/output")" ""
 
 rm -r "${work_dir}"
 exit ${exit_code}

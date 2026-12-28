@@ -59,7 +59,13 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each send one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.stdout_per_line`, separated by tabs.
+
+With `programs.stdout_per_line`, the program sends what it prints as `@stdout_written` with the line of the print, in place of writing it to stdout.
+`bin/build-program.sh` builds the program twice.
+The first build is the program as written, and gives the compiler's errors about the student's own code.
+The second build, in `_trace`, has the world's `keep_frames.ml` replace each standard print with one that knows its line, using the first build's typed tree to tell a standard print from the student's own function of the same name.
+If the second build fails, `bin/run-program.sh` runs the first build's program, and `@launched` leaves out `programs.stdout_per_line`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 
