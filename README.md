@@ -59,7 +59,14 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each send one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.structured_errors`, separated by tabs.
+
+With `programs.structured_errors`, errors also go on the calls pipe as events:
+
+- If `main.ml` doesn't compile, `bin/build-program.sh` sends one `@error_raised` for each error in `main.ml`, read from dune's output by `bin/compile-errors.awk`.
+  Its kind is `syntax` if `main.ml` doesn't parse, and `compile` otherwise.
+- `bin/run-program.sh` passes the features to the program in `WORLDS_FEATURES`.
+  The world's `interop.ml` then sends an exception that nothing catches as `@error_raised` with the kind `runtime`, and one `@error_frame_added` for each line of `main.ml` it passed through.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

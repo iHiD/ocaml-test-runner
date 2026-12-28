@@ -15,11 +15,18 @@ exit_code=0
 work_dir=$(mktemp -d)
 
 # Copies a program's folder to a place the build can write to, and builds it.
+# The build's events go to the file build-calls.
 # $1: program folder
 build_program() {
     rm -rf "${work_dir}/program"
     cp -r "$1" "${work_dir}/program"
-    bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
+    # A folder that holds only main.ml uses the maze world's files.
+    if [ ! -e "$1/dune" ]; then
+        for file in dune dune-project interop.ml keep_frames.ml maze.ml; do
+            cp "program-tests/maze/${file}" "${work_dir}/program/"
+        done
+    fi
+    INTEROP_CALLS="${work_dir}/build-calls" bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
     build_exit_code=$?
 }
 
@@ -50,6 +57,12 @@ run_program() {
 
     wait "${program}"
     program_exit_code=$?
+    # The caller stops once the program closes the pipe, after its last events.
+    # A program that never opened the pipe leaves it waiting, so it is stopped after 2 seconds.
+    for _ in $(seq 20); do
+        kill -0 "${caller}" 2> /dev/null || break
+        sleep 0.1
+    done
     kill "${caller}" 2> /dev/null
     wait "${caller}" 2> /dev/null
 }
@@ -76,12 +89,12 @@ check "maze: output" "$(cat "${work_dir}/output")" "Finished"
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 8,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 8,"
 check "maze, done: exit code" "${program_exit_code}" 0
 
 echo "does-not-compile: the compiler's error and exit code come back from the build"
@@ -93,11 +106,39 @@ grep -q 'File "main.ml", line 2,' "${work_dir}/build-output" || {
     exit_code=1
 }
 
+check "does-not-compile: build calls" "$(cut -f 1-8 "${work_dir}/build-calls" | tr '\n\t' ', ')" \
+    "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,@error_raised compile 2  This constant has type string but an expression was expected of type\\n         int file main.ml start_column,"
+grep -qF "$(printf '\tstart_column\t21\tend_line\t2\tend_column\t26\traw\tFile "main.ml", line 2, characters 20-25:\\n')" "${work_dir}/build-calls" || {
+    echo "does-not-compile: the error event has the wrong columns or raw text"
+    cat "${work_dir}/build-calls"
+    exit_code=1
+}
+
 echo "does-not-compile: a program that wasn't built doesn't run"
 run_program 'ok'
 check "does-not-compile: exit code" "${program_exit_code}" 1
 grep -q "Run bin/build-program.sh first" "${work_dir}/output" || {
     echo "does-not-compile: the output doesn't say that the program wasn't built"
+    exit_code=1
+}
+
+echo "syntax-error: the build sends the parser's error with the kind syntax"
+build_program program-tests/syntax-error
+check "syntax-error: build exit code" "${build_exit_code}" 1
+check "syntax-error: build calls" "$(sed -n 2p "${work_dir}/build-calls" | cut -f 1-5)" "$(printf '@error_raised\tsyntax\t5\t\tSyntax error')"
+
+echo "crashes: an exception that nothing catches is sent with its frames in main.ml"
+build_program program-tests/crashes
+check "crashes: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+check "crashes: exit code" "${program_exit_code}" 2
+check "crashes: calls" "$(grep -v '^@error_raised' "${work_dir}/received" | tr '\n\t' ', ')" \
+    "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 7,@error_frame_added 6 main.ml walk,@error_frame_added 11 main.ml ,"
+check "crashes: error" "$(grep '^@error_raised' "${work_dir}/received" | cut -f 1-11)" \
+    "$(printf '@error_raised\truntime\t6\tBlocked\tBlocked("wall ahead")\tfile\tmain.ml\tstart_column\t21\tend_line\t6')"
+grep -q 'Fatal error: exception Dune__exe__Main.Blocked("wall ahead")' "${work_dir}/output" || {
+    echo "crashes: the error output doesn't have the exception"
+    cat "${work_dir}/output"
     exit_code=1
 }
 
