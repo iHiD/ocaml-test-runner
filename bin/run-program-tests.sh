@@ -135,5 +135,21 @@ check "untraced: build output" "$(cat "${work_dir}/build-output")" ""
 run_program 'ok'
 check "untraced: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 10,"
 
+echo "warnings: the build shows the compiler's warnings about main.ml once, and the program runs traced"
+build_program program-tests/warnings
+check "warnings: build exit code" "${build_exit_code}" 0
+check "warnings: warnings for line 4" "$(grep -c 'File "main.ml", line 4, characters 6-12:' "${work_dir}/build-output")" 1
+check "warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
+check "warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 1
+
+echo "untraced-warnings: if the traced build fails, the build still shows the warnings once"
+build_program program-tests/untraced-warnings
+check "untraced-warnings: build exit code" "${build_exit_code}" 0
+check "untraced-warnings: warnings for line 9" "$(grep -c 'File "main.ml", line 9, characters 6-12:' "${work_dir}/build-output")" 1
+check "untraced-warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
+check "untraced-warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 0
+run_program 'ok'
+check "untraced-warnings: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 11,"
+
 rm -r "${work_dir}"
 exit ${exit_code}

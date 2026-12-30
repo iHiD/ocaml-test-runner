@@ -62,10 +62,11 @@ The program's output, error output and exit code are its own.
 `bin/build-program.sh` and `bin/run-program.sh` each send one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
 
 With `programs.executed_lines`, the program sends `@line_started` before each line it runs and `@variable_changed` for each variable it sets.
-`bin/build-program.sh` builds the program twice.
-The first build is the program as written, and gives the compiler's errors about the student's own code.
-The second build, in `_trace`, has the world's `keep_frames.ml` add the tracer calls, using the type of each variable from the first build's typed tree.
-If the second build fails, `bin/run-program.sh` runs the first build's program, and `@launched` leaves out `programs.executed_lines`.
+`bin/build-program.sh` first compiles `main.ml` to bytecode as it is written.
+That gives the compiler's errors and warnings about the student's own code, and the typed tree of `main.ml`.
+It then builds the program with the world's `keep_frames.ml` adding the tracer calls, using the type of each variable from the typed tree.
+The world's `dune` file makes the preprocessing depend on `WORLDS_FEATURES`, so this build reuses everything the first one compiled.
+If the traced build fails, `bin/build-program.sh` builds the program as written, `bin/run-program.sh` runs that, and `@launched` leaves out `programs.executed_lines`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

@@ -31,7 +31,7 @@ fi
 
 cd "$1" || exit 1
 
-# The build leaves a traced copy of the program if it could build one.
+# The build leaves a traced program if it could build one.
 program=_build/default/main.exe
 if [ -x _trace/default/main.exe ]; then
     program=_trace/default/main.exe
@@ -42,7 +42,7 @@ if [ -n "${INTEROP_CALLS:-}" ]; then
     printf '@launched\t%s\n' "${features// /$'\t'}" >&9
 fi
 
-if [ ! -x _build/default/main.exe ]; then
+if [ ! -x "${program}" ]; then
     echo "$1 has no built program. Run bin/build-program.sh first." >&2
     exit 1
 fi
