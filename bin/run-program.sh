@@ -21,18 +21,32 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
+features='tests.results_per_test tests.task_ids programs.stdout'
+
 # The program inherits this open end of the calls pipe, so a caller that reads
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
 fi
 
 cd "$1" || exit 1
 
-if [ ! -x _build/default/main.exe ]; then
+# The build leaves a traced program if it could build one.
+program=_build/default/main.exe
+if [ -x _trace/default/main.exe ]; then
+    program=_trace/default/main.exe
+    features="${features} $(cat _trace/features)"
+fi
+
+if [ -n "${INTEROP_CALLS:-}" ]; then
+    printf '@launched\t%s\n' "${features// /$'\t'}" >&9
+fi
+
+if [ ! -x "${program}" ]; then
     echo "$1 has no built program. Run bin/build-program.sh first." >&2
     exit 1
 fi
 
-exec _build/default/main.exe
+# The program's library reads the features.
+export WORLDS_FEATURES="${features}"
+exec "${program}"
