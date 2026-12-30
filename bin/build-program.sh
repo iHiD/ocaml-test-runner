@@ -7,12 +7,13 @@
 # $1: path to the folder that holds the program: a dune project with main.ml as its entry file
 
 # Environment:
-# INTEROP_CALLS, if set, is the path of the calls pipe. The build sends @launched on it.
+# INTEROP_CALLS, if set, is the path of the calls pipe. The build sends @launched on it,
+# and one @error_raised for each error in main.ml if the build fails.
 
 # Output:
 # dune's output, error output and exit code.
 # The built program is left in the folder as _trace/default/main.exe if it sends
-# the lines it runs, and as _build/default/main.exe if it doesn't.
+# the lines it runs and what it prints, and as _build/default/main.exe if it doesn't.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -22,8 +23,9 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
-features='tests.results_per_test tests.task_ids programs.stdout'
-traced_features='programs.executed_lines'
+features='tests.results_per_test tests.task_ids programs.stdout programs.structured_errors'
+traced_features='programs.executed_lines programs.stdout_per_line'
+bin_dir=$(cd "$(dirname "$0")" && pwd)
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
@@ -62,10 +64,16 @@ if [ "${status}" -eq 0 ]; then
     fi
 fi
 cat "${output}" >&2
-rm "${output}"
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
     printf '@launched\t%s\n' "${features// /$'\t'}" >&9
+    if [ "${status}" -ne 0 ]; then
+        # keep_frames.ml parses main.ml before the compiler sees it, and prints a
+        # syntax error in the compiler's own form, so parsing on its own tells the two apart.
+        if ocamlc -stop-after parsing -c main.ml > /dev/null 2>&1; then kind=compile; else kind=syntax; fi
+        awk -v kind="${kind}" -f "${bin_dir}/compile-errors.awk" "${output}" >&9
+    fi
 fi
 
+rm "${output}"
 exit "${status}"

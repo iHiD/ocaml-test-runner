@@ -59,14 +59,23 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each send one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each send one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.structured_errors`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
+
+With `programs.structured_errors`, errors also go on the calls pipe as events:
+
+- If `main.ml` doesn't compile, `bin/build-program.sh` sends one `@error_raised` for each error in `main.ml`, read from dune's output by `bin/compile-errors.awk`.
+  Its kind is `syntax` if `main.ml` doesn't parse, and `compile` otherwise.
+- `bin/run-program.sh` passes the features to the program in `WORLDS_FEATURES`.
+  The world's `interop.ml` then sends an exception that nothing catches as `@error_raised` with the kind `runtime`, and one `@error_frame_added` for each line of `main.ml` it passed through.
 
 With `programs.executed_lines`, the program sends `@line_started` before each line it runs and `@variable_changed` for each variable it sets.
+With `programs.stdout_per_line`, it sends what it prints as `@stdout_written` with the line of the print, in place of writing it to stdout.
 `bin/build-program.sh` first compiles `main.ml` to bytecode as it is written.
 That gives the compiler's errors and warnings about the student's own code, and the typed tree of `main.ml`.
-It then builds the program with the world's `keep_frames.ml` adding the tracer calls, using the type of each variable from the typed tree.
+It then builds the program with the world's `keep_frames.ml` adding the tracer calls and replacing each standard print with one that knows its line.
+It uses the typed tree for the type of each variable, and to tell a standard print from the student's own function of the same name.
 The world's `dune` file makes the preprocessing depend on `WORLDS_FEATURES`, so this build reuses everything the first one compiled.
-If the traced build fails, `bin/build-program.sh` builds the program as written, `bin/run-program.sh` runs that, and `@launched` leaves out `programs.executed_lines`.
+If the traced build fails, `bin/build-program.sh` builds the program as written, `bin/run-program.sh` runs that, and `@launched` leaves out `programs.executed_lines` and `programs.stdout_per_line`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

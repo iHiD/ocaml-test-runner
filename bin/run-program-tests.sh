@@ -85,16 +85,16 @@ echo "maze: comparing the calls to expected_calls.txt"
 run_program 'ok\ttrue'
 diff "${work_dir}/received" program-tests/maze/expected_calls.txt || exit_code=1
 check "maze: exit code" "${program_exit_code}" 0
-check "maze: output" "$(cat "${work_dir}/output")" "Finished"
+check "maze: output" "$(cat "${work_dir}/output")" ""
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,program_started 0,@line_started 8,move 8,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors programs.executed_lines programs.stdout_per_line,program_started 0,@line_started 8,move 8,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,program_started 0,@line_started 8,move 8,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors programs.executed_lines programs.stdout_per_line,program_started 0,@line_started 8,move 8,"
 check "maze, done: exit code" "${program_exit_code}" 0
 
 echo "does-not-compile: the compiler's error and exit code come back from the build"
@@ -103,6 +103,13 @@ check "does-not-compile: build exit code" "${build_exit_code}" 1
 grep -q 'File "main.ml", line 2,' "${work_dir}/build-output" || {
     echo "does-not-compile: the build's output has no compile error for line 2"
     cat "${work_dir}/build-output"
+    exit_code=1
+}
+check "does-not-compile: build calls" "$(cut -f 1-8 "${work_dir}/build-calls" | tr '\n\t' ', ')" \
+    "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,@error_raised compile 2  This constant has type string but an expression was expected of type\\n         int file main.ml start_column,"
+grep -qF "$(printf '\tstart_column\t21\tend_line\t2\tend_column\t26\traw\tFile "main.ml", line 2, characters 20-25:\\n')" "${work_dir}/build-calls" || {
+    echo "does-not-compile: the error event has the wrong columns or raw text"
+    cat "${work_dir}/build-calls"
     exit_code=1
 }
 
@@ -128,12 +135,39 @@ run_program 'ok'
 check "long-loop: lines" "$(grep -c '^@line_started' "${work_dir}/received")" 10000
 check "long-loop: end" "$(tail -2 "${work_dir}/received" | tr '\n\t' ', ')" "@lines_stopped 6,move 8,"
 
+echo "syntax-error: the build sends the parser's error with the kind syntax"
+build_program program-tests/syntax-error
+check "syntax-error: build exit code" "${build_exit_code}" 1
+check "syntax-error: build calls" "$(sed -n 2p "${work_dir}/build-calls" | cut -f 1-5)" "$(printf '@error_raised\tsyntax\t5\t\tSyntax error')"
+
+echo "crashes: an exception that nothing catches is sent with its frames in main.ml"
+build_program program-tests/crashes
+check "crashes: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+check "crashes: exit code" "${program_exit_code}" 2
+check "crashes: calls" "$(grep -v '^@error_raised\|^@line_started\|^@variable_changed' "${work_dir}/received" | tr '\n\t' ', ')" \
+    "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors programs.executed_lines programs.stdout_per_line,program_started 0,move 7,@error_frame_added 6 main.ml walk,@error_frame_added 11 main.ml ,"
+check "crashes: error" "$(grep '^@error_raised' "${work_dir}/received" | cut -f 1-11)" \
+    "$(printf '@error_raised\truntime\t6\tBlocked\tBlocked("wall ahead")\tfile\tmain.ml\tstart_column\t21\tend_line\t6')"
+grep -q 'Fatal error: exception Dune__exe__Main.Blocked("wall ahead")' "${work_dir}/output" || {
+    echo "crashes: the error output doesn't have the exception"
+    cat "${work_dir}/output"
+    exit_code=1
+}
+
+echo "prints: each print is sent with its line, and a student's own print_endline is left alone"
+build_program program-tests/prints
+check "prints: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+diff "${work_dir}/received" program-tests/prints/expected_calls.txt || exit_code=1
+check "prints: output" "$(cat "${work_dir}/output")" ""
+
 echo "untraced: if the traced build fails, the program runs untraced"
 build_program program-tests/untraced
 check "untraced: build exit code" "${build_exit_code}" 0
 check "untraced: build output" "$(cat "${work_dir}/build-output")" ""
 run_program 'ok'
-check "untraced: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 10,"
+check "untraced: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 10,"
 
 echo "warnings: the build shows the compiler's warnings about main.ml once, and the program runs traced"
 build_program program-tests/warnings
@@ -141,6 +175,7 @@ check "warnings: build exit code" "${build_exit_code}" 0
 check "warnings: warnings for line 4" "$(grep -c 'File "main.ml", line 4, characters 6-12:' "${work_dir}/build-output")" 1
 check "warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
 check "warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 1
+check "warnings: prints traced" "$(grep -c programs.stdout_per_line "${work_dir}/build-calls")" 1
 
 echo "untraced-warnings: if the traced build fails, the build still shows the warnings once"
 build_program program-tests/untraced-warnings
@@ -148,8 +183,9 @@ check "untraced-warnings: build exit code" "${build_exit_code}" 0
 check "untraced-warnings: warnings for line 9" "$(grep -c 'File "main.ml", line 9, characters 6-12:' "${work_dir}/build-output")" 1
 check "untraced-warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
 check "untraced-warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 0
+check "untraced-warnings: prints traced" "$(grep -c programs.stdout_per_line "${work_dir}/build-calls")" 0
 run_program 'ok'
-check "untraced-warnings: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 11,"
+check "untraced-warnings: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 11,"
 
 rm -r "${work_dir}"
 exit ${exit_code}
