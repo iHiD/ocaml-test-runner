@@ -15,11 +15,18 @@ exit_code=0
 work_dir=$(mktemp -d)
 
 # Copies a program's folder to a place the build can write to, and builds it.
+# The build's events go to the file build-calls.
 # $1: program folder
 build_program() {
     rm -rf "${work_dir}/program"
     cp -r "$1" "${work_dir}/program"
-    bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
+    # A folder that holds only main.ml uses the maze world's files.
+    if [ ! -e "$1/dune" ]; then
+        for file in dune dune-project interop.ml keep_frames.ml maze.ml; do
+            cp "program-tests/maze/${file}" "${work_dir}/program/"
+        done
+    fi
+    INTEROP_CALLS="${work_dir}/build-calls" bin/build-program.sh "${work_dir}/program" > "${work_dir}/build-output" 2>&1
     build_exit_code=$?
 }
 
@@ -50,6 +57,12 @@ run_program() {
 
     wait "${program}"
     program_exit_code=$?
+    # The caller stops once the program closes the pipe, after its last events.
+    # A program that never opened the pipe leaves it waiting, so it is stopped after 2 seconds.
+    for _ in $(seq 20); do
+        kill -0 "${caller}" 2> /dev/null || break
+        sleep 0.1
+    done
     kill "${caller}" 2> /dev/null
     wait "${caller}" 2> /dev/null
 }
@@ -76,12 +89,12 @@ check "maze: output" "$(cat "${work_dir}/output")" "Finished"
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,program_started 0,@line_started 8,move 8,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 8,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,program_started 0,@line_started 8,move 8,"
 check "maze, done: exit code" "${program_exit_code}" 0
 
 echo "does-not-compile: the compiler's error and exit code come back from the build"
@@ -100,6 +113,43 @@ grep -q "Run bin/build-program.sh first" "${work_dir}/output" || {
     echo "does-not-compile: the output doesn't say that the program wasn't built"
     exit_code=1
 }
+
+echo "traced: the program sends each line it runs and each variable it sets"
+build_program program-tests/traced
+check "traced: build exit code" "${build_exit_code}" 0
+check "traced: build calls" "$(cat "${work_dir}/build-calls")" "$(head -1 program-tests/traced/expected_calls.txt)"
+run_program 'ok\ttrue'
+diff "${work_dir}/received" program-tests/traced/expected_calls.txt || exit_code=1
+check "traced: exit code" "${program_exit_code}" 0
+
+echo "long-loop: after 10,000 lines the program stops sending them and carries on"
+build_program program-tests/long-loop
+run_program 'ok'
+check "long-loop: lines" "$(grep -c '^@line_started' "${work_dir}/received")" 10000
+check "long-loop: end" "$(tail -2 "${work_dir}/received" | tr '\n\t' ', ')" "@lines_stopped 6,move 8,"
+
+echo "untraced: if the traced build fails, the program runs untraced"
+build_program program-tests/untraced
+check "untraced: build exit code" "${build_exit_code}" 0
+check "untraced: build output" "$(cat "${work_dir}/build-output")" ""
+run_program 'ok'
+check "untraced: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 10,"
+
+echo "warnings: the build shows the compiler's warnings about main.ml once, and the program runs traced"
+build_program program-tests/warnings
+check "warnings: build exit code" "${build_exit_code}" 0
+check "warnings: warnings for line 4" "$(grep -c 'File "main.ml", line 4, characters 6-12:' "${work_dir}/build-output")" 1
+check "warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
+check "warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 1
+
+echo "untraced-warnings: if the traced build fails, the build still shows the warnings once"
+build_program program-tests/untraced-warnings
+check "untraced-warnings: build exit code" "${build_exit_code}" 0
+check "untraced-warnings: warnings for line 9" "$(grep -c 'File "main.ml", line 9, characters 6-12:' "${work_dir}/build-output")" 1
+check "untraced-warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
+check "untraced-warnings: traced" "$(grep -c programs.executed_lines "${work_dir}/build-calls")" 0
+run_program 'ok'
+check "untraced-warnings: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 11,"
 
 rm -r "${work_dir}"
 exit ${exit_code}

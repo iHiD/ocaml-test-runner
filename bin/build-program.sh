@@ -6,9 +6,13 @@
 # Arguments:
 # $1: path to the folder that holds the program: a dune project with main.ml as its entry file
 
+# Environment:
+# INTEROP_CALLS, if set, is the path of the calls pipe. The build sends @launched on it.
+
 # Output:
 # dune's output, error output and exit code.
-# The built program is left in the folder as _build/default/main.exe.
+# The built program is left in the folder as _trace/default/main.exe if it sends
+# the lines it runs, and as _build/default/main.exe if it doesn't.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -18,10 +22,50 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
+features='tests.results_per_test tests.task_ids programs.stdout'
+traced_features='programs.executed_lines'
+
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
 fi
 
 cd "$1" || exit 1
+rm -rf _trace
 
-exec dune build --root . --no-print-directory ./main.exe
+# Compiling main.ml to bytecode gives the compiler's errors and warnings about
+# the student's own code. It also writes the typed tree that the world's
+# keep_frames.ml reads to add the tracer calls with the type of each variable.
+output=$(mktemp)
+dune build --root . --no-print-directory ./.main.eobjs/byte/dune__exe__Main.cmo > "${output}" 2>&1
+status=$?
+
+# The traced program is built next, in the same build folder, so dune reuses
+# what it has already compiled. The world's dune file makes the preprocessing
+# depend on WORLDS_FEATURES, so dune runs keep_frames.ml again when it changes.
+# A world without that dependency gets its traced program built in _trace.
+# If the traced build fails, the plain build that follows gives the program,
+# with any error the compiler only finds in native code.
+if grep -q 'env_var WORLDS_FEATURES' dune; then trace_dir=_build; else trace_dir=_trace; fi
+if [ "${status}" -eq 0 ]; then
+    if WORLDS_FEATURES="${traced_features}" WORLDS_CMT="${PWD}/_build/default/.main.eobjs/byte/dune__exe__Main.cmt" \
+        dune build --root . --no-print-directory --build-dir "${trace_dir}" ./main.exe > /dev/null 2>&1; then
+        if [ "${trace_dir}" = _build ]; then
+            mkdir -p _trace/default
+            mv _build/default/main.exe _trace/default/main.exe
+        fi
+        echo "${traced_features}" > _trace/features
+        features="${features} ${traced_features}"
+    else
+        rm -rf _trace
+        dune build --root . --no-print-directory ./main.exe > "${output}" 2>&1
+        status=$?
+    fi
+fi
+cat "${output}" >&2
+rm "${output}"
+
+if [ -n "${INTEROP_CALLS:-}" ]; then
+    printf '@launched\t%s\n' "${features// /$'\t'}" >&9
+fi
+
+exit "${status}"

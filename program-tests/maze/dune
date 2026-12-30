@@ -3,6 +3,9 @@
  (modules :standard \ keep_frames)
  (flags
   (:standard -warn-error -a))
+ (preprocessor_deps
+  (env_var WORLDS_FEATURES)
+  (env_var WORLDS_CMT))
  (preprocess
   (per_module
    ((action
