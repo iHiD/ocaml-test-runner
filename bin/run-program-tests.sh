@@ -121,5 +121,12 @@ run_program 'ok'
 diff "${work_dir}/received" program-tests/prints/expected_calls.txt || exit_code=1
 check "prints: output" "$(cat "${work_dir}/output")" ""
 
+echo "warnings: the build shows the compiler's warnings about main.ml once, and the program runs traced"
+build_program program-tests/warnings
+check "warnings: build exit code" "${build_exit_code}" 0
+check "warnings: warnings for line 4" "$(grep -c 'File "main.ml", line 4, characters 6-12:' "${work_dir}/build-output")" 1
+check "warnings: unused variable" "$(grep -c 'unused variable unused' "${work_dir}/build-output")" 1
+check "warnings: traced" "$(grep -c programs.stdout_per_line "${work_dir}/build-calls")" 1
+
 rm -r "${work_dir}"
 exit ${exit_code}
